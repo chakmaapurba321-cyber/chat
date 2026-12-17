@@ -1,338 +1,363 @@
-const express = require('express');
-const bodyParser = require('body-parser');
-const cors = require('cors');
+const WebSocket = require('ws');
+const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const http = require('http');
-const WebSocket = require('ws');
 
-const app = express();
 const PORT = process.env.PORT || 3001;
-const REPORT_THRESHOLD = 3; // Auto-ban after 3 reports
-
-// Middleware
-app.use(cors());
-app.use(bodyParser.json());
-app.use(express.static(path.join(__dirname, 'public')));
-
-// Rate limiting for API endpoints
-const rateLimits = new Map();
-function rateLimit(maxRequests = 10, windowMs = 60000) {
-  return (req, res, next) => {
-    const ip = req.ip || req.connection.remoteAddress;
-    const now = Date.now();
-    const key = `${ip}:${req.path}`;
-
-    if (!rateLimits.has(key)) {
-      rateLimits.set(key, []);
-    }
-
-    const requests = rateLimits.get(key).filter(t => now - t < windowMs);
-    if (requests.length >= maxRequests) {
-      return res.status(429).json({ error: 'Too many requests, please slow down' });
-    }
-
-    requests.push(now);
-    rateLimits.set(key, requests);
-    next();
-  };
-}
-
-// Cleanup rate limits periodically
-setInterval(() => {
-  const now = Date.now();
-  for (const [key, requests] of rateLimits.entries()) {
-    const valid = requests.filter(t => now - t < 60000);
-    if (valid.length === 0) rateLimits.delete(key);
-    else rateLimits.set(key, valid);
-  }
-}, 60000);
-
-// ===== BAN SYSTEM =====
-const BANS_FILE = path.join(__dirname, 'bans.json');
-
-function loadBans() {
-  try {
-    const data = fs.readFileSync(BANS_FILE, 'utf8');
-    return JSON.parse(data);
-  } catch (e) {
-    return {};
-  }
-}
-
-function saveBans(bans) {
-  fs.writeFileSync(BANS_FILE, JSON.stringify(bans, null, 2));
-}
-
-function isBanned(userId) {
-  const bans = loadBans();
-  return !!bans[userId];
-}
-
-function banUser(userId) {
-  const bans = loadBans();
-  bans[userId] = true;
-  saveBans(bans);
-}
-
-function unbanUser(userId) {
-  const bans = loadBans();
-  delete bans[userId];
-  saveBans(bans);
-}
-
-// ===== REPORT STORAGE =====
+const BAN_FILE = path.join(__dirname, 'bans.json');
 const REPORTS_FILE = path.join(__dirname, 'reports.json');
 
+// Load bans from disk
+function loadBans() {
+  try {
+    if (fs.existsSync(BAN_FILE)) {
+      return new Set(JSON.parse(fs.readFileSync(BAN_FILE, 'utf8')));
+    }
+  } catch (e) {
+    console.error('[bans] Failed to load:', e.message);
+  }
+  return new Set();
+}
+
+// Save bans to disk
+function saveBans(bans) {
+  try {
+    fs.writeFileSync(BAN_FILE, JSON.stringify([...bans], null, 2));
+  } catch (e) {
+    console.error('[bans] Failed to save:', e.message);
+  }
+}
+
+// Load reports
 function loadReports() {
   try {
-    const data = fs.readFileSync(REPORTS_FILE, 'utf8');
-    return JSON.parse(data);
-  } catch (e) {
-    return [];
-  }
+    if (fs.existsSync(REPORTS_FILE)) {
+      return JSON.parse(fs.readFileSync(REPORTS_FILE, 'utf8'));
+    }
+  } catch (e) {}
+  return [];
 }
 
 function saveReports(reports) {
-  fs.writeFileSync(REPORTS_FILE, JSON.stringify(reports, null, 2));
+  try {
+    fs.writeFileSync(REPORTS_FILE, JSON.stringify(reports, null, 2));
+  } catch (e) {
+    console.error('[reports] Failed to save:', e.message);
+  }
 }
 
-function addReport(report) {
-  const reports = loadReports();
-  reports.push({
-    ...report,
-    id: Date.now().toString(36) + Math.random().toString(36).slice(2),
-    createdAt: new Date().toISOString()
+const bannedSessions = loadBans();
+const reports = loadReports();
+
+// Waiting queue for matching
+let waitingQueue = [];
+const connections = new Map(); // sessionId -> { ws, peerId, matched }
+
+console.log('[server] Loaded bans:', bannedSessions.size);
+
+// Create HTTP server for REST endpoints (admin API, reports)
+const httpServer = http.createServer((req, res) => {
+  // CORS
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+
+  // Admin API: Ban a session
+  if (req.method === 'POST' && req.url === '/admin/ban') {
+    let body = '';
+    req.on('data', chunk => body += chunk);
+    req.on('end', () => {
+      try {
+        const { sessionId, reason } = JSON.parse(body);
+        if (!sessionId) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'sessionId required' }));
+          return;
+        }
+        bannedSessions.add(sessionId);
+        saveBans(bannedSessions);
+
+        // Disconnect if currently connected
+        const conn = connections.get(sessionId);
+        if (conn && conn.ws.readyState === WebSocket.OPEN) {
+          conn.ws.send(JSON.stringify({ type: 'banned', reason: reason || 'Banned by admin' }));
+          conn.ws.close();
+        }
+
+        console.log('[admin] Banned:', sessionId, reason || '');
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true }));
+      } catch (e) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: e.message }));
+      }
+    });
+    return;
+  }
+
+  // Admin API: Unban a session
+  if (req.method === 'POST' && req.url === '/admin/unban') {
+    let body = '';
+    req.on('data', chunk => body += chunk);
+    req.on('end', () => {
+      try {
+        const { sessionId } = JSON.parse(body);
+        if (!sessionId) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'sessionId required' }));
+          return;
+        }
+        bannedSessions.delete(sessionId);
+        saveBans(bannedSessions);
+        console.log('[admin] Unbanned:', sessionId);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true }));
+      } catch (e) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: e.message }));
+      }
+    });
+    return;
+  }
+
+  // Admin API: List bans
+  if (req.method === 'GET' && req.url === '/admin/bans') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ bans: [...bannedSessions] }));
+    return;
+  }
+
+  // Report endpoint (called by client)
+  if (req.method === 'POST' && req.url === '/report') {
+    let body = '';
+    req.on('data', chunk => body += chunk);
+    req.on('end', () => {
+      try {
+        const report = JSON.parse(body);
+        report.timestamp = Date.now();
+        report.id = crypto.randomUUID();
+        reports.push(report);
+        saveReports(reports);
+        console.log('[report] Received:', report.id, 'from', report.reporterId);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true }));
+      } catch (e) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: e.message }));
+      }
+    });
+    return;
+  }
+
+  // Admin API: List reports
+  if (req.method === 'GET' && req.url === '/admin/reports') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ reports }));
+    return;
+  }
+
+  // Health check
+  if (req.method === 'GET' && req.url === '/health') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({
+      status: 'ok',
+      connected: connections.size,
+      waiting: waitingQueue.length,
+      banned: bannedSessions.size
+    }));
+    return;
+  }
+
+  res.writeHead(404);
+  res.end('Not found');
+});
+
+// WebSocket server
+const wss = new WebSocket.Server({ server: httpServer });
+
+wss.on('connection', (ws, req) => {
+  let sessionId = null;
+  let peerId = null;
+  let matched = false;
+
+  console.log('[ws] New connection');
+
+  ws.on('message', async (data) => {
+    try {
+      const msg = JSON.parse(data.toString());
+
+      // Handle init first (before sessionId is set)
+      if (msg.type === 'init' && msg.sessionId && !sessionId) {
+        sessionId = msg.sessionId;
+
+        // CHECK BAN
+        if (bannedSessions.has(sessionId)) {
+          console.log('[ban] Rejected banned session:', sessionId);
+          ws.send(JSON.stringify({ type: 'banned', reason: 'You have been permanently banned. Contact administrator.' }));
+          ws.close();
+          return;
+        }
+
+        connections.set(sessionId, { ws, peerId: null, matched: false });
+        console.log('[ws] Registered:', sessionId);
+
+        // Send welcome
+        ws.send(JSON.stringify({ type: 'welcome', sessionId }));
+
+        // If they're trying to match, add to queue
+        if (msg.action === 'match') {
+          waitingQueue.push(sessionId);
+          tryMatch(sessionId);
+        }
+        return;
+      }
+
+      // Ignore messages before init
+      if (!sessionId) return;
+
+      switch (msg.type) {
+        case 'offer':
+        case 'answer':
+        case 'ice-candidate':
+          // Forward to peer if matched
+          if (peerId) {
+            const peerConn = connections.get(peerId);
+            if (peerConn && peerConn.ws.readyState === WebSocket.OPEN) {
+              peerConn.ws.send(JSON.stringify({
+                type: msg.type,
+                payload: msg.payload,
+                sessionId: sessionId
+              }));
+            }
+          }
+          break;
+
+        case 'leave':
+          handleLeave();
+          break;
+
+        default:
+          console.log('[ws] Unknown message type:', msg.type);
+      }
+    } catch (e) {
+      console.error('[ws] Message error:', e.message);
+    }
   });
-  saveReports(reports);
-}
 
-// ===== VERIFICATION API =====
-app.post('/verify', rateLimit(5, 60000), (req, res) => {
-  const { userId, answers } = req.body;
-
-  if (!userId || !answers) {
-    return res.status(400).json({ error: 'Missing userId or answers' });
-  }
-
-  if (isBanned(userId)) {
-    return res.status(403).json({ error: 'User is permanently banned' });
-  }
-
-  const q1 = answers.q1;
-  const q2 = answers.q2;
-  const q3 = answers.q3;
-
-  const correct = (q1 === '1' && q2 === '2' && q3 === '2');
-
-  if (correct) {
-    res.json({ success: true, message: 'Verified' });
-  } else {
-    banUser(userId);
-    res.status(403).json({ error: 'Verification failed – user banned' });
-  }
-});
-
-app.post('/unban', rateLimit(5, 60000), (req, res) => {
-  const { userId } = req.body;
-  if (!userId) return res.status(400).json({ error: 'Missing userId' });
-
-  unbanUser(userId);
-  res.json({ success: true, message: 'User unbanned' });
-});
-
-// ===== ADMIN ENDPOINTS =====
-// Simple admin key check (in production, use proper auth)
-const ADMIN_KEY = process.env.ADMIN_KEY || 'chakma-admin-secret';
-
-function requireAdmin(req, res, next) {
-  const key = req.headers['x-admin-key'] || req.query.adminKey;
-  if (key !== ADMIN_KEY) {
-    return res.status(401).json({ error: 'Unauthorized: invalid admin key' });
-  }
-  next();
-}
-
-// Get all banned users
-app.get('/admin/bans', rateLimit(10, 60000), requireAdmin, (req, res) => {
-  const bans = loadBans();
-  const bannedUsers = Object.keys(bans).filter(id => bans[id]);
-  res.json({ bans: bannedUsers, count: bannedUsers.length });
-});
-
-// Get all reports
-app.get('/admin/reports', rateLimit(10, 60000), requireAdmin, (req, res) => {
-  const reports = loadReports();
-  res.json({ reports, count: reports.length });
-});
-
-// Get active WebSocket connections count
-app.get('/admin/stats', rateLimit(10, 60000), requireAdmin, (req, res) => {
-  let activePairs = 0;
-  let waitingCount = waiting.size;
-
-  wss.clients.forEach(ws => {
-    if (ws.readyState === WebSocket.OPEN && ws.pair) activePairs++;
+  ws.on('close', () => {
+    handleLeave();
   });
 
-  res.json({
-    activeConnections: wss.clients.size,
-    waitingPeers: waitingCount,
-    activePairs: activePairs / 2,
-    uptime: process.uptime()
-  });
-});
+  function handleLeave() {
+    if (matched && peerId) {
+      // Notify partner
+      const peerConn = connections.get(peerId);
+      if (peerConn && peerConn.ws.readyState === WebSocket.OPEN) {
+        peerConn.ws.send(JSON.stringify({ type: 'partner-left' }));
+        // Put peer back in queue
+        waitingQueue.push(peerId);
+        peerConn.matched = false;
+        peerConn.peerId = null;
+        tryMatch(peerId);
+      }
+    }
 
-// Manually ban a user
-app.post('/admin/ban', rateLimit(5, 60000), requireAdmin, (req, res) => {
-  const { userId, reason } = req.body;
-  if (!userId) return res.status(400).json({ error: 'Missing userId' });
+    // Remove from waiting queue
+    waitingQueue = waitingQueue.filter(id => id !== sessionId);
 
-  banUser(userId);
-  console.log(`[admin-ban] User ${userId} banned by admin${reason ? ': ' + reason : ''}`);
-  res.json({ success: true, message: 'User banned' });
-});
-
-// Delete a specific report
-app.delete('/admin/reports/:id', rateLimit(5, 60000), requireAdmin, (req, res) => {
-  const reports = loadReports();
-  const index = reports.findIndex(r => r.id === req.params.id);
-  if (index === -1) return res.status(404).json({ error: 'Report not found' });
-
-  reports.splice(index, 1);
-  saveReports(reports);
-  res.json({ success: true, message: 'Report deleted' });
-});
-
-app.post('/report', rateLimit(5, 60000), (req, res) => {
-  const { reporterId, reportedId, reason, sessionId, message } = req.body;
-  if (!reporterId || !reportedId || !reason) {
-    return res.status(400).json({ error: 'Missing required fields' });
+    // Clean up
+    connections.delete(sessionId);
+    console.log('[ws] Disconnected:', sessionId, '| queue:', waitingQueue.length);
   }
 
-  addReport({
-    reporterId,
-    reportedId,
-    reason,
-    sessionId,
-    message
-  });
+  function tryMatch(id) {
+    const conn = connections.get(id);
+    if (!conn || conn.matched) return;
 
-  // Check if reported user should be auto-banned
-  const reports = loadReports();
-  const reportsAgainstUser = reports.filter(r => r.reportedId === reportedId).length;
+    // Find another waiting user
+    const otherId = waitingQueue.find(qid => qid !== id);
+    if (otherId) {
+      const otherConn = connections.get(otherId);
+      if (otherConn && !otherConn.matched) {
+        // Match them!
+        conn.matched = true;
+        conn.peerId = otherId;
+        otherConn.matched = true;
+        otherConn.peerId = id;
 
-  if (reportsAgainstUser >= REPORT_THRESHOLD) {
-    banUser(reportedId);
-    console.log(`[auto-ban] User ${reportedId} banned after ${reportsAgainstUser} reports`);
+        // Remove both from queue
+        waitingQueue = waitingQueue.filter(qid => qid !== id && qid !== otherId);
+
+        // Notify both - first one (conn) creates offer, second (otherConn) waits for offer
+        conn.ws.send(JSON.stringify({ type: 'matched', sessionId: otherId }));
+        otherConn.ws.send(JSON.stringify({ type: 'offer', payload: null, sessionId: id }));
+
+        console.log('[match] Matched:', id, '<->', otherId);
+      }
+    }
   }
 
-  res.json({ success: true, message: 'Report submitted' });
-});
-
-app.get('/', (req, res) => {
-  res.send('Chakma Chat Backend is running');
-});
-
-// ===== CREATE HTTP SERVER =====
-const server = http.createServer(app);
-
-// ===== WEBSOCKET SIGNALING (attached to same port) =====
-const wss = new WebSocket.Server({ server });
-
-const waiting = new Map();
-const MAX_WAIT = 60000;
-
-console.log(`𑄌𑄋𑄴𑄟𑄳𑄦 Signaling server attached to HTTP server`);
-
-wss.on('connection', (ws) => {
-  ws.isAlive = true;
-  ws.on('pong', () => { ws.isAlive = true; });
-
+  // Handle initial connection - check ban, then add to queue
   ws.on('message', (data) => {
-    let msg;
-    try { msg = JSON.parse(data); } catch { return; }
+    if (sessionId) return; // Already initialized
 
-    switch (msg.type) {
-      case 'offer':
-        handleOffer(ws, msg.payload, msg.sessionId);
-        break;
-      case 'answer':
-      case 'ice-candidate':
-        forwardToPair(ws, msg);
-        break;
-      case 'leave':
-        cleanup(ws);
-        break;
+    try {
+      const msg = JSON.parse(data.toString());
+
+      // First message should be 'init' with sessionId
+      if (msg.type === 'init' && msg.sessionId) {
+        sessionId = msg.sessionId;
+
+        // CHECK BAN
+        if (bannedSessions.has(sessionId)) {
+          console.log('[ban] Rejected banned session:', sessionId);
+          ws.send(JSON.stringify({ type: 'banned', reason: 'You have been permanently banned. Contact administrator.' }));
+          ws.close();
+          return;
+        }
+
+        connections.set(sessionId, { ws, peerId: null, matched: false });
+        console.log('[ws] Registered:', sessionId);
+
+        // Send welcome
+        ws.send(JSON.stringify({ type: 'welcome', sessionId }));
+
+        // If they're trying to match, add to queue
+        if (msg.action === 'match') {
+          waitingQueue.push(sessionId);
+          tryMatch(sessionId);
+        }
+      }
+    } catch (e) {
+      // Not JSON or not init - ignore
     }
   });
-
-  ws.on('close', () => cleanup(ws));
-  ws.on('error', (err) => console.error('[ws] error', err.message));
 });
 
-// Heartbeat
-const interval = setInterval(() => {
-  wss.clients.forEach((ws) => {
-    if (!ws.isAlive) return ws.terminate();
-    ws.isAlive = false;
-    ws.ping();
-  });
-}, 30000);
-
-wss.on('close', () => clearInterval(interval));
-
-function handleOffer(ws, offer, sessionId) {
-  waiting.set(ws, { offer, time: Date.now(), sessionId });
-  tryMatch(ws);
-}
-
-function tryMatch(ws) {
-  for (const [other, data] of waiting) {
-    if (other !== ws && other.readyState === WebSocket.OPEN) {
-      ws.pair = other;
-      other.pair = ws;
-
-      // Send offer to the other peer with sessionId
-      other.send(JSON.stringify({ type: 'offer', payload: data.offer, sessionId: data.sessionId }));
-      // Notify the offering peer they're matched with the other's sessionId
-      ws.send(JSON.stringify({ type: 'matched', sessionId: data.sessionId }));
-
-      waiting.delete(ws);
-      waiting.delete(other);
-      console.log('[match] paired 2 peers');
-      return;
+// Periodic cleanup
+setInterval(() => {
+  // Clean dead connections
+  for (const [id, conn] of connections) {
+    if (conn.ws.readyState !== WebSocket.OPEN) {
+      connections.delete(id);
+      waitingQueue = waitingQueue.filter(qid => qid !== id);
     }
   }
-  setTimeout(() => {
-    const entry = waiting.get(ws);
-    if (entry && Date.now() - entry.time > MAX_WAIT) {
-      ws.send(JSON.stringify({ type: 'timeout' }));
-      cleanup(ws);
-    }
-  }, MAX_WAIT);
-}
+}, 10000);
 
-function forwardToPair(ws, msg) {
-  if (ws.pair && ws.pair.readyState === WebSocket.OPEN) {
-    ws.pair.send(JSON.stringify(msg));
-  }
-}
-
-function cleanup(ws) {
-  if (ws.pair) {
-    ws.pair.send(JSON.stringify({ type: 'partner-left' }));
-    ws.pair.pair = null;
-  }
-  waiting.delete(ws);
-}
-
-// Graceful shutdown
-process.on('SIGTERM', () => {
-  console.log('[server] shutting down');
-  server.close(() => process.exit(0));
-});
-
-server.listen(PORT, () => {
-  console.log(`Backend + Signaling running on http://localhost:${PORT}`);
+httpServer.listen(PORT, () => {
+  console.log(`[server] Signaling + Admin API running on http://localhost:${PORT}`);
+  console.log(`[server] WebSocket: ws://localhost:${PORT}`);
+  console.log(`[server] Admin endpoints:`);
+  console.log(`  POST /admin/ban   - { sessionId, reason? }`);
+  console.log(`  POST /admin/unban - { sessionId }`);
+  console.log(`  GET  /admin/bans  - list all banned sessions`);
+  console.log(`  GET  /admin/reports - list all reports`);
+  console.log(`  GET  /health - server status`);
 });
