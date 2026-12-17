@@ -1,0 +1,29 @@
+[
+  {
+    "reporterId": "user1",
+    "reportedId": "bannedUser",
+    "reason": "slang",
+    "sessionId": "session1",
+    "message": "test",
+    "id": "mxqnd9zeodjar2mxpf9",
+    "createdAt": "2026-12-16T21:33:18.410Z"
+  },
+  {
+    "reporterId": "user2",
+    "reportedId": "bannedUser",
+    "reason": "slang",
+    "sessionId": "session2",
+    "message": "test",
+    "id": "mxqnda02hgq6z9oo67n",
+    "createdAt": "2026-12-16T21:33:18.434Z"
+  },
+  {
+    "reporterId": "user3",
+    "reportedId": "bannedUser",
+    "reason": "slang",
+    "sessionId": "session3",
+    "message": "test",
+    "id": "mxqnda0a1pfo8wng62u",
+    "createdAt": "2026-12-16T21:33:18.442Z"
+  }
+]

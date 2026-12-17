@@ -1,0 +1,688 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>𑄌𑄋𑄴𑄟𑄳𑄦 𑄈𑄧𑄟𑄴 — Chakma Chat</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Chakma&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #faf8f5;
+  --fg: #2d2a26;
+  --muted: #6b665f;
+  --accent: #c0392b;
+  --accent-hover: #a0291b;
+  --card: #ffffff;
+  --border: #e0dbcb;
+  --skip-bg: #c0392b;
+  --skip-hover: #a0291b;
+  --msg-self: #e8f5e9;
+  --msg-peer: #f3e5f5;
+  --radius: 12px;
+  --shadow: 0 2px 8px rgba(45,42,38,0.08);
+  --font-chakma: 'Noto Sans Chakma', system-ui;
+  --font-ui: 'Inter', system-ui;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1a1816;
+    --fg: #f5f0e8;
+    --muted: #a8a090;
+    --accent: #e57373;
+    --accent-hover: #ef9a9a;
+    --card: #24211e;
+    --border: #3d3830;
+    --msg-self: #1b3a1b;
+    --msg-peer: #3a1b3a;
+    --skip-bg: #e57373;
+    --skip-hover: #ef9a9a;
+  }
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body {
+  font-family: var(--font-ui);
+  background: var(--bg);
+  color: var(--fg);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+.chakma { font-family: var(--font-chakma); font-size: 1.15em; }
+.screen { display: none; min-height: 100vh; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.screen.active { display: flex; flex-direction: column; }
+.container { width: 100%; max-width: 480px; margin: 0 auto; padding: 1.5rem 1rem; flex: 1; display: flex; flex-direction: column; }
+
+/* Landing */
+.landing-header { text-align: center; margin-bottom: 2rem; }
+.landing-title { font-size: 2.5rem; font-weight: 600; letter-spacing: -0.02em; margin-bottom: 0.5rem; }
+.landing-subtitle { color: var(--muted); font-size: 1rem; }
+.landing-desc { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 1.25rem; margin-bottom: 1.5rem; font-size: 0.95rem; line-height: 1.6; }
+.landing-desc strong { color: var(--accent); }
+.safety-card { background: #fff3cd; border: 1px solid #ffeeba; border-radius: var(--radius); padding: 1rem; margin-bottom: 1.5rem; font-size: 0.9rem; color: #856404; line-height: 1.5; }
+.verification { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 1.25rem; margin-bottom: 1rem; display: none; }
+.verification p { margin-bottom: 1rem; font-size: 0.95rem; }
+.question { margin-bottom: 1rem; }
+.question strong { display: block; margin-bottom: 0.5rem; font-size: 1rem; }
+.question label { display: block; margin-bottom: 0.4rem; cursor: pointer; font-size: 0.95rem; }
+.question input { margin-right: 0.5rem; accent-color: var(--accent); }
+.error { color: var(--skip-bg); font-size: 0.85rem; margin-top: 0.25rem; margin-bottom: 0.5rem; min-height: 1em; }
+.btn-ban { background: var(--skip-bg); color: white; width: 100%; padding: 1rem 1.5rem; font-size: 1.05rem; font-weight: 600; border: none; border-radius: var(--radius); cursor: pointer; transition: background 0.15s; }
+.btn-ban:disabled { background: var(--muted); cursor: not-allowed; }
+.btn-ban:hover:not(:disabled) { background: var(--skip-hover); }
+.agreements { display: flex; flex-direction: column; gap: 0.75rem; margin-bottom: 1.5rem; }
+.agreement { display: flex; align-items: flex-start; gap: 0.75rem; padding: 0.75rem; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); font-size: 0.9rem; cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.agreement:hover { border-color: var(--accent); }
+.agreement input { width: 1.125rem; height: 1.125rem; accent-color: var(--accent); flex-shrink: 0; margin-top: 0.125rem; }
+.btn { width: 100%; padding: 1rem 1.5rem; font-size: 1.05rem; font-weight: 600; font-family: var(--font-ui); border: none; border-radius: var(--radius); cursor: pointer; transition: background 0.15s, transform 0.05s; }
+.btn:active { transform: scale(0.98); }
+.btn-primary { background: var(--accent); color: white; }
+.btn-primary:disabled { background: var(--muted); cursor: not-allowed; }
+.btn-primary:not(:disabled):hover { background: var(--accent-hover); }
+.btn-skip { background: var(--skip-bg); color: white; }
+.btn-skip:hover { background: var(--skip-hover); }
+.btn-ghost { background: transparent; color: var(--fg); border: 1px solid var(--border); }
+.btn-ghost:hover { background: var(--card); }
+
+/* Matching */
+.matching { text-align: center; flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 1.5rem; }
+.matching-spinner { width: 64px; height: 64px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.matching-text { font-size: 1.1rem; color: var(--muted); }
+.matching-actions { width: 100%; display: flex; gap: 0.75rem; margin-top: auto; padding-top: 1.5rem; }
+.matching-actions .btn { flex: 1; }
+
+/* Chat */
+.chat-header { display: flex; align-items: center; justify-content: space-between; padding: 0.75rem 0; margin-bottom: 1rem; border-bottom: 1px solid var(--border); }
+.chat-status { display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; color: var(--muted); }
+.status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.status-dot.connected { background: #2e7d32; }
+.chat-messages { flex: 1; overflow-y: auto; padding: 0.5rem 0; display: flex; flex-direction: column; gap: 0.75rem; min-height: 200px; }
+.msg { max-width: 80%; padding: 0.75rem 1rem; border-radius: var(--radius); font-size: 0.95rem; line-height: 1.5; animation: fadeIn 0.2s ease; }
+@keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.msg-self { align-self: flex-end; background: var(--msg-self); border-bottom-right-radius: 4px; }
+.msg-peer { align-self: flex-start; background: var(--msg-peer); border-bottom-left-radius: 4px; }
+.msg-system { align-self: center; font-size: 0.8rem; color: var(--muted); background: transparent; padding: 0.25rem 0.75rem; max-width: 100%; }
+.chat-input-area { display: flex; gap: 0.5rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+.chat-input { flex: 1; padding: 0.875rem 1rem; font-size: 1rem; font-family: var(--font-chakma); border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); color: var(--fg); }
+.chat-input:focus { outline: none; border-color: var(--accent); }
+.chat-input::placeholder { color: var(--muted); font-family: var(--font-ui); }
+.chat-actions { display: flex; gap: 0.5rem; padding-top: 0.75rem; }
+.chat-actions .btn { flex: 1; padding: 0.75rem; font-size: 0.9rem; }
+
+/* Disconnected */
+.disconnected { text-align: center; flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 1.5rem; }
+.disconnected-icon { font-size: 4rem; opacity: 0.5; }
+.disconnected-title { font-size: 1.25rem; font-weight: 600; }
+.disconnected-text { color: var(--muted); max-width: 280px; }
+
+/* Utilities */
+.hidden { display: none !important; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+</style>
+</head>
+<body>
+
+<!-- LANDING SCREEN -->
+<div id="screen-landing" class="screen active" role="main">
+  <div class="container">
+    <header class="landing-header">
+      <h1 class="landing-title chakma">𑄌𑄋𑄴𑄟𑄳𑄦 𑄈𑄧𑄟𑄴</h1>
+      <p class="landing-subtitle">Chakma Chat — Anonymous &amp; Ephemeral</p>
+    </header>
+    <div class="landing-desc">
+      <strong>You will be matched with a random Chakma speaker.</strong><br>
+      No names. No profiles. No history.<br>
+      <strong>Press Skip → conversation erased for both of you instantly.</strong>
+    </div>
+    <div class="safety-card">
+      <strong>⚠ Safety:</strong> No threats, slang, or harassment. Reports are reviewed. You must be 18+ to use this site.
+    </div>
+    <fieldset class="agreements">
+      <label class="agreement">
+        <input type="checkbox" id="agree-chakma" required>
+        <span>I identify as Chakma (𑄌𑄋𑄴𑄟𑄳𑄦)</span>
+      </label>
+      <label class="agreement">
+        <input type="checkbox" id="agree-anon" required>
+        <span>I understand: anonymous, encrypted, erased on skip</span>
+      </label>
+      <label class="agreement">
+        <input type="checkbox" id="agree-respect" required>
+        <span>I will be respectful</span>
+      </label>
+    </fieldset>
+    <div class="verification" id="verification-section">
+      <p>Answer the following questions to enter:</p>
+      <div class="question" id="q1">
+        <strong>1. Bhaledi an hundi</strong>
+        <label><input type="radio" name="q1" value="rangamati"> Rangamati</label>
+        <label><input type="radio" name="q1" value="khagrachari"> Khagrachari</label>
+        <label><input type="radio" name="q1" value="bandarban"> Bandarban</label>
+        <div class="error" id="q1-error"></div>
+      </div>
+      <div class="question" id="q2">
+        <strong>2. Bach ore Chakmanni he hon?</strong>
+        <label><input type="radio" name="q2" value="bashkorol"> Bashkorol</label>
+        <label><input type="radio" name="q2" value="bacchura"> Bacchura</label>
+        <label><input type="radio" name="q2" value="bacchuri"> Bacchuri</label>
+        <div class="error" id="q2-error"></div>
+      </div>
+      <div class="question" id="q3">
+        <strong>3. Bacchuri un hon traditional style e ha jan?</strong>
+        <label><input type="radio" name="q3" value="mala"> Mala</label>
+        <label><input type="radio" name="q3" value="tel di"> Teldi</label>
+        <label><input type="radio" name="q3" value="gabhi"> Gabhi</label>
+        <div class="error" id="q3-error"></div>
+      </div>
+      <button id="btn-verify" class="btn btn-primary" disabled>Verify</button>
+      <div id="ban-message" style="color:#c0392b; font-weight:600; margin-top:1rem; display:none;">
+        You have been banned permanently. Contact the administrator to unban.
+      </div>
+    </div>
+    <button id="btn-enter" class="btn btn-primary" disabled>
+      𑄥𑄬𑄟𑄴𑄥𑄳𑄠 Enter Chat
+    </button>
+  </div>
+</div>
+
+<!-- MATCHING SCREEN -->
+<div id="screen-matching" class="screen" role="main" aria-live="polite">
+  <div class="container matching">
+    <div class="matching-spinner" aria-hidden="true"></div>
+    <p class="matching-text" id="matching-text">Finding another Chakma speaker…</p>
+    <div class="matching-actions">
+      <button id="btn-skip-matching" class="btn btn-skip">⏭ Skip</button>
+    </div>
+  </div>
+</div>
+
+<!-- CHAT SCREEN -->
+<div id="screen-chat" class="screen" role="main">
+  <div class="container">
+    <header class="chat-header">
+      <div class="chat-status">
+        <span id="status-dot" class="status-dot"></span>
+        <span id="status-text" class="chakma">𑄌𑄋𑄴𑄟𑄳𑄦 𑄈𑄧𑄟𑄴</span>
+      </div>
+      <button id="btn-report" class="btn btn-ghost" style="padding:0.5rem 0.75rem;font-size:0.85rem;" title="Report this stranger">🚫</button>
+    </header>
+    <div id="chat-messages" class="chat-messages" role="log" aria-live="polite" aria-label="Conversation"></div>
+    <form id="chat-form" class="chat-input-area" onsubmit="return false;">
+      <input type="text" id="chat-input" class="chat-input" placeholder="𑄌𑄋𑄴𑄟𑄳𑄦 Type in Chakma…" autocomplete="off" spellcheck="false" disabled>
+      <button type="submit" id="btn-send" class="btn btn-primary" style="width:auto;padding:0.875rem 1.25rem;" disabled>Send</button>
+    </form>
+    <div class="chat-actions">
+      <button id="btn-skip-chat" class="btn btn-skip">⏭ Skip — ERASE EVERYTHING</button>
+      <button id="btn-report-chat" class="btn btn-ghost">🚫 Report</button>
+    </div>
+  </div>
+</div>
+
+<!-- DISCONNECTED SCREEN -->
+<div id="screen-disconnected" class="screen" role="main">
+  <div class="container disconnected">
+    <div class="disconnected-icon" aria-hidden="true">👋</div>
+    <h2 class="disconnected-title">Stranger left</h2>
+    <p class="disconnected-text">Conversation erased. No trace remains.</p>
+    <div style="display:flex;gap:0.75rem;width:100%;margin-top:0.5rem;">
+      <button id="btn-find-another" class="btn btn-primary" style="flex:1;">⏭ Find Another</button>
+      <button id="btn-go-home" class="btn btn-ghost" style="flex:1;">🏠 Home</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ===== CONFIG =====
+const SIGNALING_URL = 'ws://localhost:3001';
+const STUN_SERVERS = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+const MAX_MATCH_WAIT = 60000; // ms
+
+// ===== SAFETY: SLANG & THREAT FILTER =====
+const BANNED_WORDS = [
+  // English slangs/threats
+  'idiot', 'stupid', 'fool', 'bastard', 'damn', 'hell', 'crap', 'suck',
+  'kill', 'murder', 'threaten', 'attack', 'hurt', 'beat', 'violence',
+  'harass', 'abuse', 'moron', 'dumb', 'trash'
+];
+// Add more words as needed
+
+function containsSlangOrThreat(text) {
+  const lower = text.toLowerCase();
+  return BANNED_WORDS.some(word => lower.includes(word));
+}
+
+// ===== STATE =====
+let pc = null;
+let dc = null;
+let signalingWs = null;
+let mySessionId = crypto.randomUUID();
+let peerSessionId = null;
+let currentScreen = 'landing';
+let matched = false;
+let matchingTimeout = null;
+
+// ===== DOM =====
+const screens = {
+  landing: document.getElementById('screen-landing'),
+  matching: document.getElementById('screen-matching'),
+  chat: document.getElementById('screen-chat'),
+  disconnected: document.getElementById('screen-disconnected')
+};
+const btnEnter = document.getElementById('btn-enter');
+const btnSkipMatching = document.getElementById('btn-skip-matching');
+const btnSend = document.getElementById('btn-send');
+const btnSkipChat = document.getElementById('btn-skip-chat');
+const btnReport = document.getElementById('btn-report');
+const btnReportChat = document.getElementById('btn-report-chat');
+const btnFindAnother = document.getElementById('btn-find-another');
+const btnGoHome = document.getElementById('btn-go-home');
+const chatInput = document.getElementById('chat-input');
+const chatForm = document.getElementById('chat-form');
+const chatMessages = document.getElementById('chat-messages');
+const statusDot = document.getElementById('status-dot');
+const statusText = document.getElementById('status-text');
+const matchingText = document.getElementById('matching-text');
+const agreements = ['agree-chakma', 'agree-anon', 'agree-respect'].map(id => document.getElementById(id));
+
+// ===== UTILITIES =====
+function showScreen(name) {
+  Object.values(screens).forEach(s => s.classList.remove('active'));
+  screens[name].classList.add('active');
+  currentScreen = name;
+  history.replaceState(null, '', '#' + name);
+}
+
+function addMessage(text, type = 'peer') {
+  const div = document.createElement('div');
+  div.className = 'msg ' + (type === 'self' ? 'msg-self' : type === 'peer' ? 'msg-peer' : 'msg-system');
+  div.textContent = text;
+  chatMessages.appendChild(div);
+  chatMessages.scrollTop = chatMessages.scrollHeight;
+}
+
+function wipeEverything() {
+  // 1. Clear message array & DOM
+  chatMessages.innerHTML = '';
+  // 2. Close peer connection
+  if (dc) {
+    try { dc.close(); } catch {}
+    dc = null;
+  }
+  if (pc) {
+    try { pc.close(); } catch {}
+    pc = null;
+  }
+  // 3. Close signaling
+  if (signalingWs) {
+    try { signalingWs.close(); } catch {}
+    signalingWs = null;
+  }
+  // 4. Reset state
+  matched = false;
+  peerSessionId = null;
+  chatInput.disabled = true;
+  btnSend.disabled = true;
+  statusDot.classList.remove('connected');
+  statusText.textContent = '𑄌𑄋𑄴𑄟𑄳𑄦 𑄈𑄧𑄟𑄴';
+  // 5. Clear any timeouts
+  if (matchingTimeout) clearTimeout(matchingTimeout);
+}
+
+function setStatus(connected) {
+  statusDot.classList.toggle('connected', connected);
+  statusText.textContent = connected ? '🔒 Connected • Encrypted' : '𑄌𑄋𑄴𑄟𑄳𑄦 𑄈𑄧𑄟𑄴';
+}
+
+// ===== SIGNALING =====
+function connectSignaling() {
+  if (signalingWs && signalingWs.readyState === WebSocket.OPEN) return;
+  signalingWs = new WebSocket(SIGNALING_URL);
+  signalingWs.onopen = () => {
+    console.log('[signaling] connected');
+  };
+  signalingWs.onmessage = async (event) => {
+    const msg = JSON.parse(event.data);
+    switch (msg.type) {
+      case 'matched':
+        console.log('[signaling] matched, creating answer');
+        peerSessionId = msg.sessionId || 'unknown';
+        await createAnswer(msg.offer);
+        break;
+      case 'offer':
+        console.log('[signaling] received offer');
+        peerSessionId = msg.sessionId || 'unknown';
+        await createAnswer(msg.payload);
+        break;
+      case 'answer':
+        console.log('[signaling] received answer');
+        await pc.setRemoteDescription(new RTCSessionDescription(msg.payload));
+        break;
+      case 'ice-candidate':
+        if (pc) await pc.addIceCandidate(new RTCIceCandidate(msg.payload));
+        break;
+      case 'partner-left':
+        console.log('[signaling] partner left');
+        handlePartnerLeft();
+        break;
+      case 'timeout':
+        console.log('[signaling] match timeout');
+        matchingText.textContent = 'No one available right now. Trying again…';
+        setTimeout(startMatching, 2000);
+        break;
+    }
+  };
+  signalingWs.onclose = () => {
+    console.log('[signaling] disconnected');
+    if (currentScreen === 'matching' && !matched) {
+      setTimeout(connectSignaling, 1000);
+    }
+  };
+  signalingWs.onerror = (e) => console.error('[signaling] error', e);
+}
+
+function sendSignal(type, payload) {
+  if (signalingWs && signalingWs.readyState === WebSocket.OPEN) {
+    signalingWs.send(JSON.stringify({ type, payload, sessionId: mySessionId }));
+  }
+}
+
+// ===== WEBRTC =====
+async function createPeerConnection() {
+  pc = new RTCPeerConnection(STUN_SERVERS);
+  pc.onicecandidate = (e) => {
+    if (e.candidate) sendSignal('ice-candidate', e.candidate);
+  };
+  pc.onconnectionstatechange = () => {
+    console.log('[webrtc] connection state:', pc.connectionState);
+    if (pc.connectionState === 'connected') {
+      setStatus(true);
+      matched = true;
+      chatInput.disabled = false;
+      btnSend.disabled = false;
+      chatInput.focus();
+    } else if (['disconnected', 'failed', 'closed'].includes(pc.connectionState)) {
+      if (matched) handlePartnerLeft();
+    }
+  };
+  dc = pc.createDataChannel('chat');
+  setupDataChannel(dc);
+}
+
+function setupDataChannel(channel) {
+  channel.onopen = () => console.log('[datachannel] open');
+  channel.onclose = () => console.log('[datachannel] closed');
+  channel.onmessage = (e) => {
+    const msg = JSON.parse(e.data);
+    if (msg.type === 'message') {
+      // Filter incoming messages for slang/threats
+      if (containsSlangOrThreat(msg.payload)) {
+        addMessage('⚠ Incoming message blocked: contains inappropriate content.', 'system');
+      } else {
+        addMessage(msg.payload, 'peer');
+      }
+    } else if (msg.type === 'skip') {
+      // PEER TRIGGERED WIPE
+      console.log('[datachannel] peer sent skip — wiping');
+      wipeEverything();
+      showScreen('matching');
+      startMatching();
+    }
+  };
+  channel.onerror = (e) => console.error('[datachannel] error', e);
+}
+
+async function createOffer() {
+  await createPeerConnection();
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  sendSignal('offer', offer);
+}
+
+async function createAnswer(offer) {
+  await createPeerConnection();
+  await pc.setRemoteDescription(new RTCSessionDescription(offer));
+  const answer = await pc.createAnswer();
+  await pc.setLocalDescription(answer);
+  sendSignal('answer', answer);
+}
+
+// ===== MATCHING =====
+function startMatching() {
+  matched = false;
+  wipeEverything();
+  showScreen('matching');
+  matchingText.textContent = 'Finding another Chakma speaker…';
+  connectSignaling();
+  createOffer();
+  matchingTimeout = setTimeout(() => {
+    if (!matched && currentScreen === 'matching') {
+      sendSignal('leave', {});
+      matchingText.textContent = 'Taking longer than expected…';
+    }
+  }, MAX_MATCH_WAIT);
+}
+
+function cancelMatching() {
+  if (matchingTimeout) clearTimeout(matchingTimeout);
+  sendSignal('leave', {});
+  wipeEverything();
+  startMatching();
+}
+
+// ===== CHAT ACTIONS =====
+function sendMessage() {
+  const text = chatInput.value.trim();
+  if (!text || !dc || dc.readyState !== 'open') return;
+
+  // Check for slang/threats before sending
+  if (containsSlangOrThreat(text)) {
+    addMessage('⚠ Your message contains inappropriate content and was not sent.', 'system');
+    return;
+  }
+
+  dc.send(JSON.stringify({ type: 'message', payload: text, timestamp: Date.now() }));
+  addMessage(text, 'self');
+  chatInput.value = '';
+}
+
+function handleSkip() {
+  if (dc && dc.readyState === 'open') {
+    dc.send(JSON.stringify({ type: 'skip' }));
+  }
+  // LOCAL WIPE (immediate, no waiting for ack)
+  wipeEverything();
+  showScreen('matching');
+  startMatching();
+}
+
+function handlePartnerLeft() {
+  if (currentScreen !== 'chat') return;
+  wipeEverything();
+  showScreen('disconnected');
+}
+
+async function handleReport() {
+  const reason = prompt('Why are you reporting this user? (e.g., threats, slang, harassment)');
+  if (!reason) return;
+
+  try {
+    const response = await fetch('http://localhost:3001/report', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        reporterId: mySessionId,
+        reportedId: peerSessionId || 'unknown',
+        reason,
+        sessionId: mySessionId,
+        message: 'User reported during active chat session'
+      })
+    });
+
+    const result = await response.json();
+    if (result.success) {
+      addMessage('✅ Report submitted successfully. Moderators will review.', 'system');
+    } else {
+      addMessage('❌ Failed to submit report: ' + (result.error || 'Unknown error'), 'system');
+    }
+  } catch (err) {
+    console.error('[report] error', err);
+    addMessage('❌ Failed to submit report. Please try again.', 'system');
+  }
+}
+
+// ===== EVENT LISTENERS =====
+let verificationPassed = false;
+
+agreements.forEach(cb => cb.addEventListener('change', () => {
+  const allChecked = agreements.every(c => c.checked);
+
+  // Show verification only after all three agreements are checked.
+  verificationSection.style.display = allChecked ? 'block' : 'none';
+
+  if (!allChecked) {
+    // If an agreement is unchecked, require verification again.
+    verificationPassed = false;
+    btnEnter.disabled = true;
+    btnVerify.disabled = true;
+    document.querySelectorAll('input[name="q1"], input[name="q2"], input[name="q3"]')
+      .forEach(input => input.checked = false);
+    ['q1-error', 'q2-error', 'q3-error'].forEach(id => {
+      document.getElementById(id).textContent = '';
+    });
+  } else {
+    btnVerify.disabled = false;
+    btnEnter.disabled = !verificationPassed;
+  }
+
+  banMessage.style.display = 'none';
+  banned = false;
+}));
+
+// Verification logic
+const q1Answers = {
+  'rangamati': true,
+  'khagrachari': false,
+  'bandarban': false
+};
+const q2Answers = {
+  'bashkorol': false,
+  'bacchura': false,
+  'bacchuri': true
+};
+const q3Answers = {
+  'gabhi': false,
+  'mala': true,
+  'tel di': false
+};
+
+const verificationSection = document.getElementById('verification-section');
+const btnVerify = document.getElementById('btn-verify');
+const banMessage = document.getElementById('ban-message');
+let banned = false;
+
+function validateAnswers() {
+  const q1 = document.querySelector('input[name="q1"]:checked');
+  const q2 = document.querySelector('input[name="q2"]:checked');
+  const q3 = document.querySelector('input[name="q3"]:checked');
+
+  let valid = true;
+  if (!q1 || q1.value !== 'rangamati') {
+    document.getElementById('q1-error').textContent = 'Incorrect answer for question 1';
+    valid = false;
+  } else {
+    document.getElementById('q1-error').textContent = '';
+  }
+
+  if (!q2 || q2.value !== 'bacchuri') {
+    document.getElementById('q2-error').textContent = 'Incorrect answer for question 2';
+    valid = false;
+  } else {
+    document.getElementById('q2-error').textContent = '';
+  }
+
+  if (!q3 || q3.value !== 'mala') {
+    document.getElementById('q3-error').textContent = 'Incorrect answer for question 3';
+    valid = false;
+  } else {
+    document.getElementById('q3-error').textContent = '';
+  }
+
+  return valid;
+}
+
+btnVerify.addEventListener('click', () => {
+  if (validateAnswers()) {
+    verificationPassed = true;
+    verificationSection.style.display = 'none';
+    banMessage.style.display = 'none';
+    btnEnter.disabled = false;
+    banned = false;
+  } else {
+    verificationPassed = false;
+    btnEnter.disabled = true;
+    banMessage.textContent = 'Verification failed. Please check your answers and try again.';
+    banMessage.style.display = 'block';
+    banned = false;
+  }
+});
+
+btnEnter.addEventListener('click', () => {
+  showScreen('matching');
+  startMatching();
+});
+
+btnSkipMatching.addEventListener('click', cancelMatching);
+
+chatForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  sendMessage();
+});
+
+chatInput.addEventListener('input', () => {
+  btnSend.disabled = !chatInput.value.trim();
+});
+
+btnSend.addEventListener('click', sendMessage);
+
+btnSkipChat.addEventListener('click', handleSkip);
+
+btnReport.addEventListener('click', handleReport);
+btnReportChat.addEventListener('click', handleReport);
+
+btnFindAnother.addEventListener('click', () => {
+  showScreen('matching');
+  startMatching();
+});
+
+btnGoHome.addEventListener('click', () => {
+  wipeEverything();
+  showScreen('landing');
+});
+
+// Cleanup on unload
+window.addEventListener('beforeunload', () => {
+  if (dc && dc.readyState === 'open') {
+    dc.send(JSON.stringify({ type: 'close' }));
+  }
+  wipeEverything();
+});
+
+// Prevent back-button history
+history.pushState(null, '', '#landing');
+window.addEventListener('popstate', () => {
+  if (currentScreen !== 'landing') {
+    wipeEverything();
+    showScreen('landing');
+  }
+});
+
+// ===== INIT =====
+console.log('𑄌𑄋𑄴𑄟𑄳𑄦 𑄈𑄧𑄟𑄴 — Chakma Chat loaded');
+</script>
+</body>
+</html>
